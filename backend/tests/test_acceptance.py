@@ -1314,3 +1314,53 @@ def test_master_import_mapped_csv_and_safe_xlsx(env):
     assert (
         client.post(endpoint + "/preview", headers=admin, json=xlsx).status_code == 400
     )
+
+
+def test_workspace_search_scope_and_literal_alias(env):
+    client, users, ids = env
+    path = "/api/v1/workspace"
+    order = create_order(env)
+    foreign = str(uuid4())
+    with pool.connection() as c:
+        c.execute("INSERT INTO warehouses(id,code,name) VALUES(%s,'W2','Другой склад')", (foreign,))
+        c.execute("INSERT INTO product_aliases(barcode,product_id) VALUES('WORK-ALIAS',%s)", (ids["product"],))
+    mixed = client.post("/api/v1/orders", headers=users["admin"], json={
+        "customer": "WORK-PRIVATE", "items": [
+            {"productId": ids["product"], "warehouseId": wh, "qty": 1}
+            for wh in (ids["warehouse"], foreign)
+        ]
+    })
+    assert mixed.status_code == 201, mixed.text
+    hidden = mixed.json()["id"]
+    for role in users:
+        result = client.get(path + "/search?q=WORK-ALIAS", headers=users[role])
+        assert result.status_code == 200, result.text
+        assert any(x["id"] == ids["product"] for x in result.json()["items"])
+        literal = client.get(path + "/search", params={"q": "%%"}, headers=users[role])
+        assert literal.json()["items"] == []
+        result = client.get(path + "/search?q=WORK-PRIVATE", headers=users[role])
+        assert (hidden in {x["id"] for x in result.json()["items"]}) == (role == "admin")
+        allowed = client.get(path + "/documents/orders/" + order, headers=users[role])
+        assert allowed.status_code == (404 if role == "director" else 200)
+        restricted = client.get(path + "/documents/orders/" + hidden, headers=users[role])
+        assert restricted.status_code == (200 if role == "admin" else 404)
+    assert client.get(path + "/search?q=SKU").status_code == 401
+
+
+def test_workspace_picker_overview_is_personal(env):
+    client, users, ids = env
+    receipt(env, 6)
+    for _ in range(2):
+        assert reserve(env, create_order(env)).status_code == 200
+    overview = "/api/v1/workspace/overview"
+    initial = client.get(overview, headers=users["picker"])
+    assert initial.status_code == 200, initial.text
+    assert initial.json()["pendingPicks"] == 0
+    with pool.connection() as c:
+        user = one(c, "SELECT id FROM users WHERE email='picker@test.local'")["id"]
+        task = one(c, "SELECT id FROM pick_tasks LIMIT 1")["id"]
+    assert client.post(f"/api/v1/picks/{task}/assign", headers=users["supervisor"],
+                       json={"userId": str(user)}).status_code == 200
+    personal = client.get(overview, headers=users["picker"]).json()
+    assert personal["pendingPicks"] == personal["openOrders"] == 1
+    assert client.get(overview, headers=users["admin"]).json()["pendingPicks"] == 2
