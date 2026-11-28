@@ -13,3 +13,4 @@ playwright-report/
 
 # Sensitive database snapshots and their checksums
 backups/
+.upgrade-probe.json

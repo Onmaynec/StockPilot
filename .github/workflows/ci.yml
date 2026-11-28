@@ -2,6 +2,8 @@ name: CI
 on:
   push:
   pull_request:
+permissions:
+  contents: read
 jobs:
   api:
     runs-on: ubuntu-latest
@@ -43,7 +45,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: cd frontend && npm install --no-audit --no-fund
+      - run: cd frontend && npm ci --no-audit --no-fund
       - run: cd frontend && npm run build
   compose:
     runs-on: ubuntu-latest
@@ -51,7 +53,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cp .env.example .env
       - name: Trust loopback only for isolated write-profile source identities
-        run: sed -i 's|^TRUSTED_PROXY_CIDRS=.*|TRUSTED_PROXY_CIDRS=127.0.0.1/32|' .env
+        run: sed -i 's|^TRUSTED_PROXY_CIDRS=.*|TRUSTED_PROXY_CIDRS=127.0.0.1/32,172.29.250.2/32|' .env
       - name: Give the backup container the CI runner's unprivileged UID/GID
         run: |
           sed -i "/^BACKUP_UID=/d; /^BACKUP_GID=/d" .env
@@ -59,7 +61,7 @@ jobs:
       - run: docker compose config -q
       - run: docker compose --profile backup config -q
       - run: docker compose -f compose.recovery.yml config -q
-      - run: sh -n scripts/backup_rotate.sh scripts/schedule_backups.sh scripts/recovery_drill.sh
+      - run: sh -n scripts/backup_rotate.sh scripts/schedule_backups.sh scripts/recovery_drill.sh scripts/backup_health.sh
       - run: docker compose build
       - run: docker compose up -d --wait --wait-timeout 120
       - run: docker compose exec -T api python -m app.security_check
@@ -93,12 +95,17 @@ jobs:
             echo "Tampered dump was incorrectly accepted" >&2
             exit 1
           fi
+          if STOCKPILOT_RECOVERY_DRILL=1 STOCKPILOT_RECOVERY_ISOLATED=1 sh scripts/recovery_drill.sh backups/tampered.dump; then
+            echo "Recovery accepted a tampered archive" >&2
+            exit 1
+          fi
           rm -f backups/tampered.dump backups/tampered.dump.sha256
+          docker compose run --rm backup /bin/sh /scripts/backup_health.sh
       - name: Boot an isolated full stack from the archived PostgreSQL data
         run: |
           set -o pipefail
           archive="$(find backups -maxdepth 1 -name 'stockpilot-*.dump' | head -n1)"
-          STOCKPILOT_RECOVERY_DRILL=1 STOCKPILOT_RECOVERY_ISOLATED=1 \
+          STOCKPILOT_RECOVERY_DRILL=1 STOCKPILOT_RECOVERY_ISOLATED=1 STOCKPILOT_RECOVERY_SIMULATE_DAMAGE=1 \
             sh scripts/recovery_drill.sh "$archive" | tee recovery-report.json
       - name: Measure 60 authenticated concurrent readers (p95 target 500 ms)
         run: |
@@ -118,7 +125,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: stockpilot-09-performance-and-recovery-evidence
+          name: stockpilot-10-release-and-recovery-evidence
           path: |
             restore-report.json
             load-report.json
@@ -134,28 +141,163 @@ jobs:
 
   e2e:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: chromium-mobile-375
+            browser: chromium
+          - project: chrome-desktop
+            browser: chrome
+          - project: edge-desktop
+            browser: msedge
+          - project: firefox-desktop
+            browser: firefox
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Install web dependencies
-        run: cd frontend && npm install --no-audit --no-fund
+        run: cd frontend && npm ci --no-audit --no-fund
       - name: Install Playwright browsers
-        run: cd frontend && npx playwright install --with-deps chromium firefox
+        run: |
+          cd frontend
+          npx playwright install --with-deps "${{ matrix.browser }}"
       - name: Start isolated demo environment
         run: |
           cp .env.example .env
           docker compose up -d --build --wait --wait-timeout 180
           docker compose exec -T api python -m app.seed
-      - name: Browser E2E - mobile Chromium and desktop Firefox
-        run: cd frontend && npm run test:e2e
+      - name: Browser E2E - 375px mobile Chromium, desktop Chrome, Edge and Firefox
+        run: cd frontend && npm run test:e2e -- --project="${{ matrix.project }}"
         env:
           CI: '1'
           DEMO_PASSWORD: DemoStock2026!
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-${{ matrix.project }}
+          path: frontend/test-results/
+          if-no-files-found: ignore
       - name: Show container logs on failure
         if: failure()
         run: docker compose logs --tail=150 api db migrate worker web
       - name: Clean up test environment
         if: always()
         run: docker compose down -v
+
+  upgrade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify v0.9.0 to v1.0.0 preserving the existing database
+        run: |
+          set -o pipefail
+          STOCKPILOT_UPGRADE_ISOLATED=1 sh scripts/verify_upgrade.sh | tee upgrade-report.json
+          python -c 'import json; assert json.load(open("upgrade-report.json"))["status"] == "passed"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stockpilot-10-upgrade
+          path: upgrade-report.json
+
+  production:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify production configuration, TLS and one-time bootstrap
+        run: |
+          set -o pipefail
+          STOCKPILOT_PRODUCTION_TEST_ISOLATED=1 sh scripts/verify_production.sh | tee production-report.json
+          python -c 'import json; assert json.load(open("production-report.json"))["status"] == "passed"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stockpilot-10-production
+          path: production-report.json
+
+  security:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Scan Python runtime dependencies
+        run: |
+          pip install pip-audit
+          pip-audit -r backend/requirements.txt
+      - name: Scan JavaScript dependencies
+        if: always()
+        run: cd frontend && npm audit --audit-level=high
+      - name: Scan Git history for secrets
+        if: always()
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git /repo --log-opts="--all" --gitleaks-ignore-path /repo/.gitleaksignore --redact=100 --verbose --no-banner
+      - name: Scan tracked source for secrets
+        if: always()
+        run: |
+          snapshot=$(mktemp -d)
+          trap 'rm -rf "$snapshot"' EXIT
+          git archive HEAD | tar -x -C "$snapshot"
+          docker run --rm -v "$snapshot:/src:ro" zricethezav/gitleaks:v8.24.3 dir /src --redact=100 --verbose --no-banner
+
+
+  candidate-images:
+    name: GHCR — проверенные образы кандидата
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.0.0'
+    needs: [api, frontend, compose, e2e, upgrade, production, security]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Сборка образов по SHA
+        run: |
+          set -euo pipefail
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
+          for component in api web; do
+            context=frontend
+            if [ "$component" = api ]; then context=backend; fi
+            image="$repository-$component:sha-$GITHUB_SHA"
+            docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" "$context"
+          done
+          docker save "$repository-api:sha-$GITHUB_SHA" "$repository-web:sha-$GITHUB_SHA" | gzip -1 > stockpilot-candidate-images.tar.gz
+          sha256sum stockpilot-candidate-images.tar.gz > stockpilot-candidate-images.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stockpilot-candidate-images
+          path: |
+            stockpilot-candidate-images.tar.gz
+            stockpilot-candidate-images.tar.gz.sha256
+          compression-level: 0
+          retention-days: 7
+      - name: Публикация в GHCR
+        env:
+          GH_TOKEN: ${{ secrets.STOCKPILOT_PACKAGE_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_REPOSITORY_OWNER" --password-stdin
+          for component in api web; do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$component:sha-$GITHUB_SHA"
+            docker push "$image"
+            docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" >> image-digests.txt
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stockpilot-10-candidate-image-digests
+          path: image-digests.txt

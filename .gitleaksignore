@@ -1,0 +1,5 @@
+# Проверенные исторические ложные срабатывания: строки Idempotency-Key тестовых HTTP-запросов, не секреты.
+1cc94c2fb0d7303f15f38998e012a4c0b302e2fa:backend/tests/test_acceptance.py:generic-api-key:365
+1cc94c2fb0d7303f15f38998e012a4c0b302e2fa:backend/tests/test_acceptance.py:generic-api-key:429
+d7137c6c2d6181c9a215c0fc5a19984a199a2161:backend/tests/test_acceptance.py:generic-api-key:365
+d7137c6c2d6181c9a215c0fc5a19984a199a2161:backend/tests/test_acceptance.py:generic-api-key:429

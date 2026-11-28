@@ -1,0 +1,76 @@
+name: Выпуск StockPilot 1.0.0
+on:
+  workflow_dispatch:
+    inputs:
+      acceptance_report:
+        description: "Ссылка на подтверждённый протокол production AT-11, физического AT-12 и независимой проверки безопасности"
+        required: true
+        type: string
+      accepted:
+        description: "Все обязательные ручные испытания пройдены, критических дефектов нет"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: stockpilot-release-1.0.0
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Проверка принятой версии и CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACCEPTED: ${{ inputs.accepted }}
+          REPORT: ${{ inputs.acceptance_report }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$ACCEPTED" = true
+          case "$REPORT" in https://*) ;; *) exit 1 ;; esac
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&status=success" --jq '.total_count' | grep -Eq '^[1-9][0-9]*$'
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Не перезаписывать опубликованную версию
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 1; fi
+          if git ls-remote --exit-code origin refs/tags/v1.0.0 >/dev/null 2>&1; then exit 1; fi
+      - name: Авторизация GHCR
+        env:
+          GH_TOKEN: ${{ secrets.STOCKPILOT_PACKAGE_TOKEN || github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_REPOSITORY_OWNER" --password-stdin
+      - name: Сборка и публикация образов
+        run: |
+          set -euo pipefail
+          for component in api web; do
+            context=frontend
+            if [ "$component" = api ]; then context=backend; fi
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$component"
+            docker build --pull --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image:1.0.0" -t "$image:sha-$GITHUB_SHA" "$context"
+            docker push "$image:sha-$GITHUB_SHA"
+            docker push "$image:1.0.0"
+            docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image:1.0.0" >> image-digests.txt
+          done
+      - name: Публикация GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ inputs.acceptance_report }}
+        run: |
+          cp docs/RELEASE_1.0.0.md release-notes.md
+          printf '\n## Приёмка\n\nПротокол: %s\n\n## Образы\n\n' "$REPORT" >> release-notes.md
+          cat image-digests.txt >> release-notes.md
+          gh release create v1.0.0 image-digests.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "StockPilot v1.0.0 — стабильный выпуск" --notes-file release-notes.md --latest

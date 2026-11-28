@@ -1,0 +1,22 @@
+# Compose v2.24.4+; only nginx publishes ports. TLS certs supplied by operator.
+services:
+  migrate:
+    environment:
+      STOCKPILOT_ENV: production
+  api:
+    environment:
+      STOCKPILOT_ENV: production
+      STOCKPILOT_TLS_HOST: ${STOCKPILOT_TLS_HOST:?set public DNS name}
+  worker:
+    environment:
+      STOCKPILOT_ENV: production
+      STOCKPILOT_TLS_HOST: ${STOCKPILOT_TLS_HOST:?set public DNS name}
+  web:
+    environment:
+      STOCKPILOT_TLS_HOST: ${STOCKPILOT_TLS_HOST:?set public DNS name}
+    ports: !override
+      - "${STOCKPILOT_HTTP_PORT:-80}:80"
+      - "${STOCKPILOT_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./frontend/nginx.production.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${STOCKPILOT_TLS_DIR:?set certificate directory}:/etc/nginx/tls:ro
