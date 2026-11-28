@@ -1,6 +1,7 @@
 #!/bin/sh
 # A disposable CI-only project. Never reuse an existing Compose project or volume.
 set -eu
+umask 077
 test "${STOCKPILOT_UPGRADE_ISOLATED:-}" = 1
 base=655d664671f77fab743abce97edae9d5774b2e5b
 root="$(pwd)"

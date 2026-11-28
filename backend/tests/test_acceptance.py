@@ -362,7 +362,7 @@ def test_returnable_shipment_decrements_after_return(env):
     client, users, ids = env
     _, shipment_id, reservation_id = shipped_order(env, 3)
     confirm = client.post("/api/v1/shipments/" + shipment_id + "/confirm",
-                          headers={**users["picker"], "Idempotency-Key": "ship-returnable-01"},
+                          headers={**users["picker"], "Idempotency-Key": str(uuid4())},
                           json={})
     assert confirm.status_code == 200, confirm.text
     route = "/api/v1/shipments/" + shipment_id + "/returnable"
@@ -426,7 +426,7 @@ def test_multiline_shortage_requires_supervisor_before_shipping(env):
                            headers=users["supervisor"])
     assert approved.status_code == 200, approved.text
     shipped = client.post("/api/v1/shipments/" + shipment_id + "/confirm",
-                          headers={**users["picker"], "Idempotency-Key": "approved-shortage-01"},
+                          headers={**users["picker"], "Idempotency-Key": str(uuid4())},
                           json={})
     assert shipped.status_code == 200, shipped.text
     assert shipped.json()["shippedQty"] == 4

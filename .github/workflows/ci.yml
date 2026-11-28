@@ -2,6 +2,8 @@ name: CI
 on:
   push:
   pull_request:
+permissions:
+  contents: read
 jobs:
   api:
     runs-on: ubuntu-latest
@@ -192,7 +194,10 @@ jobs:
         with:
           fetch-depth: 0
       - name: Verify v0.9.0 to v1.0.0 preserving the existing database
-        run: STOCKPILOT_UPGRADE_ISOLATED=1 sh scripts/verify_upgrade.sh | tee upgrade-report.json
+        run: |
+          set -o pipefail
+          STOCKPILOT_UPGRADE_ISOLATED=1 sh scripts/verify_upgrade.sh | tee upgrade-report.json
+          python -c 'import json; assert json.load(open("upgrade-report.json"))["status"] == "passed"'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -204,7 +209,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Verify production configuration, TLS and one-time bootstrap
-        run: STOCKPILOT_PRODUCTION_TEST_ISOLATED=1 sh scripts/verify_production.sh | tee production-report.json
+        run: |
+          set -o pipefail
+          STOCKPILOT_PRODUCTION_TEST_ISOLATED=1 sh scripts/verify_production.sh | tee production-report.json
+          python -c 'import json; assert json.load(open("production-report.json"))["status"] == "passed"'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -219,6 +227,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -232,8 +241,46 @@ jobs:
       - name: Scan JavaScript dependencies
         if: always()
         run: cd frontend && npm audit --audit-level=high
-      - name: Scan tracked source and Git history for secrets
+      - name: Scan Git history for secrets
         if: always()
         run: |
-          docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git /repo --redact --no-banner
-          docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 dir /repo --redact --no-banner
+          docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git /repo --log-opts="--all" --gitleaks-ignore-path /repo/.gitleaksignore --redact=100 --verbose --no-banner
+      - name: Scan tracked source for secrets
+        if: always()
+        run: |
+          snapshot=$(mktemp -d)
+          trap 'rm -rf "$snapshot"' EXIT
+          git archive HEAD | tar -x -C "$snapshot"
+          docker run --rm -v "$snapshot:/src:ro" zricethezav/gitleaks:v8.24.3 dir /src --redact=100 --verbose --no-banner
+
+
+  candidate-images:
+    name: GHCR — проверенные образы кандидата
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.0.0'
+    needs: [api, frontend, compose, e2e, upgrade, production, security]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Сборка и публикация образов по SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for component in api web; do
+            context=frontend
+            if [ "$component" = api ]; then context=backend; fi
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$component:sha-$GITHUB_SHA"
+            docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" "$context"
+            docker push "$image"
+            docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" >> image-digests.txt
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stockpilot-10-candidate-image-digests
+          path: image-digests.txt
