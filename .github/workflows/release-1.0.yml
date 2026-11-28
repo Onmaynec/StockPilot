@@ -51,8 +51,8 @@ jobs:
           if git ls-remote --exit-code origin refs/tags/v1.0.0 >/dev/null 2>&1; then exit 1; fi
       - name: Авторизация GHCR
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          GH_TOKEN: ${{ secrets.STOCKPILOT_PACKAGE_TOKEN || github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_REPOSITORY_OWNER" --password-stdin
       - name: Сборка и публикация образов
         run: |
           set -euo pipefail

@@ -57,3 +57,13 @@ docker compose -f compose.yml -f compose.production.yml exec -e STOCKPILOT_BOOTS
 
 
 CI публикует только образы кандидата `sha-<commit>` после прохождения всех автоматических проверок ветки release/1.0.0. Для испытания укажите `STOCKPILOT_IMAGE_TAG=sha-<commit>` в .env, если пакеты доступны. Тег `1.0.0` и стабильный GitHub Release формируются отдельным workflow после ручной приёмки. Проверка Gitleaks охватывает историю и снимок исходников; четыре точечных исключения в .gitleaksignore относятся к историческим тестовым Idempotency-Key, исходные строки проверены, текущие тесты используют случайные UUID.
+
+
+Если GHCR отклоняет push с `denied`, проверьте доступ GitHub Actions к пакетам владельца и связь пакетов с данным репозиторием. Если требуется, владелец может сохранить отдельный токен с `write:packages` в Actions secret `STOCKPILOT_PACKAGE_TOKEN`; не вставляйте его в репозиторий. Workflow использует этот секрет только для входа в GHCR; без него — штатный GITHUB_TOKEN. Архив образов кандидата и SHA-256 загружаются в CI до попытки push. Архив позволяет провести приёмку даже при отказе GHCR:
+
+```sh
+sha256sum -c stockpilot-candidate-images.tar.gz.sha256
+docker load -i stockpilot-candidate-images.tar.gz
+```
+
+На Windows для сверки воспользуйтесь `Get-FileHash stockpilot-candidate-images.tar.gz -Algorithm SHA256` и сравните с sidecar. Задайте `STOCKPILOT_IMAGE_TAG=sha-<commit>` из конкретного CI, запустите Compose с compose.images.yml, `--no-build --pull never`. Архив включает только собственные образы API/worker и web; образ PostgreSQL потребуется отдельно. Это кандидат, а не стабильный релиз.

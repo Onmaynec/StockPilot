@@ -266,17 +266,34 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Сборка и публикация образов по SHA
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Сборка образов по SHA
         run: |
           set -euo pipefail
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
           for component in api web; do
             context=frontend
             if [ "$component" = api ]; then context=backend; fi
-            image="ghcr.io/${GITHUB_REPOSITORY,,}-$component:sha-$GITHUB_SHA"
+            image="$repository-$component:sha-$GITHUB_SHA"
             docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" "$context"
+          done
+          docker save "$repository-api:sha-$GITHUB_SHA" "$repository-web:sha-$GITHUB_SHA" | gzip -1 > stockpilot-candidate-images.tar.gz
+          sha256sum stockpilot-candidate-images.tar.gz > stockpilot-candidate-images.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stockpilot-candidate-images
+          path: |
+            stockpilot-candidate-images.tar.gz
+            stockpilot-candidate-images.tar.gz.sha256
+          compression-level: 0
+          retention-days: 7
+      - name: Публикация в GHCR
+        env:
+          GH_TOKEN: ${{ secrets.STOCKPILOT_PACKAGE_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_REPOSITORY_OWNER" --password-stdin
+          for component in api web; do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$component:sha-$GITHUB_SHA"
             docker push "$image"
             docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" >> image-digests.txt
           done
