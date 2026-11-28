@@ -1,7 +1,6 @@
 #!/bin/sh
 # A disposable CI-only project. Never reuse an existing Compose project or volume.
 set -eu
-umask 077
 test "${STOCKPILOT_UPGRADE_ISOLATED:-}" = 1
 base=655d664671f77fab743abce97edae9d5774b2e5b
 root="$(pwd)"
@@ -10,9 +9,14 @@ project="stockpilot_upgrade_$(date +%s)_$$"
 old() { docker compose --project-name "$project" --env-file "$previous/.env" -f "$previous/compose.yml" "$@"; }
 new() { docker compose --project-name "$project" --env-file "$root/.env" -f "$root/compose.yml" "$@"; }
 cleanup() {
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    new logs --tail=100 db migrate api worker web >&2 || true
+  fi
   new down -v --remove-orphans >&2 || true
   rm -f "$root/.upgrade-probe.json"
   git worktree remove --force "$previous" >&2 || true
+  exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT

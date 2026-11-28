@@ -105,7 +105,7 @@ jobs:
         run: |
           set -o pipefail
           archive="$(find backups -maxdepth 1 -name 'stockpilot-*.dump' | head -n1)"
-          STOCKPILOT_RECOVERY_DRILL=1 STOCKPILOT_RECOVERY_ISOLATED=1 \
+          STOCKPILOT_RECOVERY_DRILL=1 STOCKPILOT_RECOVERY_ISOLATED=1 STOCKPILOT_RECOVERY_SIMULATE_DAMAGE=1 \
             sh scripts/recovery_drill.sh "$archive" | tee recovery-report.json
       - name: Measure 60 authenticated concurrent readers (p95 target 500 ms)
         run: |

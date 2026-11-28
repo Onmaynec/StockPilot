@@ -1,5 +1,6 @@
 """Exercise a pre-upgrade order, then read that same order and session after upgrade."""
 import json
+import os
 import sys
 import urllib.request
 import uuid
@@ -29,7 +30,8 @@ if sys.argv[1] == "create":
         {"productId": product["id"], "warehouseId": warehouse["id"], "qty": 1}]})
     request("/orders/" + order["id"] + "/reserve", token, {"ttlMinutes": 60})
     detail = request("/orders/" + order["id"], token)
-    STATE.write_text(json.dumps({"token": token, "id": order["id"], "order": detail}))
+    with os.fdopen(os.open(STATE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+        json.dump({"token": token, "id": order["id"], "order": detail}, file)
 else:
     state = json.loads(STATE.read_text())
     try:
