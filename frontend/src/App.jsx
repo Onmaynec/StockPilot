@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { OrderComposer, ReturnComposer, SecurityComposer } from './workflows';
 import { AdminConsole } from './AdminConsole';
+import { MasterData } from './MasterData';
 import {
   Activity, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Barcode, Boxes, Check,
   ChevronDown, ChevronRight, ClipboardCheck, ClipboardList, FileSpreadsheet,
-  LayoutDashboard, LogOut, Menu, Package, Plus, RefreshCw, ScanLine,
+  LayoutDashboard, LogOut, Menu, Package, Plus, RefreshCw, ScanLine, Database as DatabaseIcon,
   Search, ShieldCheck, Truck, Warehouse, X
 } from 'lucide-react';
 
@@ -20,7 +21,8 @@ const NAV = [
   { id: 'transfers', label: 'Перемещения', icon: ArrowLeftRight },
   { id: 'inventory', label: 'Инвентаризации', icon: ClipboardCheck },
   { id: 'audit', label: 'Журнал аудита', icon: ShieldCheck },
-  { id: 'import', label: 'Импорт CSV', icon: FileSpreadsheet },
+  { id: 'master', label: 'Справочники', icon: DatabaseIcon },
+  { id: 'import', label: 'Импорт CSV / XLSX', icon: FileSpreadsheet },
   { id: 'admin', label: 'Администрирование', icon: ShieldCheck },
 ];
 const LABELS = {
@@ -546,7 +548,7 @@ export default function App() {
       <nav className="side-nav">{NAV.filter(n => {
         if (user.role === 'director') return ['dashboard', 'audit', 'inventory', 'stocks', 'products', 'anomalies'].includes(n.id);
         if (['audit', 'anomalies'].includes(n.id)) return ['admin', 'supervisor', 'director'].includes(user.role);
-        if (['import','admin'].includes(n.id)) return user.role === 'admin';
+        if (['import','admin','master'].includes(n.id)) return user.role === 'admin';
         return true;
       }).map(item => {
         const Icon = item.icon;
@@ -555,7 +557,7 @@ export default function App() {
           <span>{item.label}</span>{screen === item.id && <span className="nav-indicator" />}</button>;
       })}</nav>
       <div className="sidebar-bottom"><div className="system-status"><span className="live-indicator" />
-        Серверная проверка операций</div><div className="version">STOCKPILOT WMS <span>v1.0.0</span></div></div>
+        Серверная проверка операций</div><div className="version">STOCKPILOT WMS <span>v1.1.0</span></div></div>
     </aside>
 
     <main className="main">
@@ -789,23 +791,8 @@ export default function App() {
             setWarehouses(next);
           }} />}
 
-        {screen === 'import' && <div className="panel import-panel">
-          <FileSpreadsheet size={38} className="accent" /><h2>Импорт номенклатуры из CSV</h2>
-          <p>Проверка дублирующихся SKU и построчных ошибок перед сохранением. Импорт полностью атомарный.</p>
-          <textarea className="csv-input" placeholder={'sku,name,unit,barcode,category,pick_policy\nSKU-00001,Гайка,шт,4600000000001,Метизы,FIFO'}
-            value={form.csv || ''} onChange={e => set('csv', e.target.value)} />
-          <input type="file" accept=".csv,text/csv" onChange={async e => {
-            const file = e.target.files?.[0];
-            if (file) set('csv', await file.text());
-          }} />
-          <div className="quick-actions"><Btn icon={Search} onClick={async () => {
-            const result = await action('POST', '/import/products/preview', { content: form.csv || '' });
-            if (result) setDetail(result);
-          }}>Предпросмотр</Btn><Btn variant="primary" icon={Check} disabled={!detail?.valid}
-            onClick={() => action('POST', '/import/products/commit', { content: form.csv || '' })}>Импортировать</Btn></div>
-          {detail?.errors && <div className="csv-report"><strong>Строк: {detail.count}. Ошибок: {detail.errors.length}</strong>
-            {detail.errors.slice(0, 20).map((err, i) => <div key={i}>Строка {err.row}: {err.message}</div>)}</div>}
-        </div>}
+        {['master','import'].includes(screen) && isAdmin && <MasterData key={screen}
+          api={api} warehouses={warehouses} onNotify={alertMessage} initialTab={screen==='import'?'files':'products'}/>}
         <footer className="footer"><span>© StockPilot · Transactional WMS</span>
           <span>Все складские движения требуют подтверждения сервером</span></footer>
       </div>

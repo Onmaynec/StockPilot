@@ -16,9 +16,10 @@ GRANT SELECT, INSERT ON TABLE
   products, lots, stock_guards, stock_movements, orders, order_lines,
   reservations, stock_blocks, receipts, receipt_lines, transfers, pick_tasks,
   shipments, return_lines, inventory_counts, inventory_lines, audit_events,
-  idempotency_records, outbox_events, rate_limit_counters TO :"app_user";
+  idempotency_records, outbox_events, rate_limit_counters, master_entries, product_aliases TO :"app_user";
 -- stock_guards requires UPDATE privilege for SELECT FOR UPDATE, not data updates.
 GRANT UPDATE ON TABLE users, products, lots, stock_guards, orders, reservations,
+  master_entries, product_aliases, suppliers, customers, zones, bins,
   stock_blocks, receipts, receipt_lines, transfers, pick_tasks, shipments,
   inventory_counts, inventory_lines, outbox_events, rate_limit_counters TO :"app_user";
 GRANT DELETE ON TABLE user_warehouses, rate_limit_counters TO :"app_user";

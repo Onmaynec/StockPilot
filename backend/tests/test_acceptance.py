@@ -29,7 +29,7 @@ def env(client):
             inventory_lines, inventory_counts, transfers, receipt_lines, receipts,
             stock_blocks, stock_movements, stock_guards, lots, products, bins,
             zones, user_warehouses, warehouses, suppliers, customers, users,
-            rate_limit_counters
+            rate_limit_counters, master_entries, product_aliases
           RESTART IDENTITY CASCADE
         """)
         wh = str(uuid4())
@@ -1087,3 +1087,230 @@ def test_csv_formula_neutralization_for_whitespace_and_fullwidth_prefixes():
     response = csv_response([{"name": v} for v in values], ["name"], "test.csv")
     rows = list(csv.reader(io.StringIO(response.body.decode("utf-8-sig"))))
     assert [r[0] for r in rows[1:]] == ["'" + v for v in values[:6]] + ["normal", "-3"]
+
+def test_master_product_alias_revision_and_archive(env):
+    client, users, ids = env
+    base = "/api/v1/master/products/"
+    admin = users["admin"]
+    pid = ids["product"]
+    product = client.get(base + pid, headers=admin).json()
+    update = {
+        "sku": product["sku"],
+        "name": "Изменённый товар",
+        "unit": product["unit"],
+        "barcode": product["barcode"],
+        "revision": product["mdm_revision"],
+        "aliases": ["ALIAS-001"],
+        "minStock": 4,
+        "maxStock": 9,
+        "packUnits": [{"unit": "коробка", "factor": 12}],
+    }
+    assert (
+        client.post(base + pid, headers=users["manager"], json=update).status_code
+        == 403
+    )
+    response = client.post(base + pid, headers=admin, json=update)
+    assert response.status_code == 200, response.text
+    row = response.json()
+    assert (
+        row["aliases"] == ["ALIAS-001"]
+        and row["mdm_revision"] > product["mdm_revision"]
+    )
+    assert client.post(base + pid, headers=admin, json=update).status_code == 409
+    found = client.get("/api/v1/products?q=ALIAS-001", headers=users["picker"]).json()[
+        "items"
+    ]
+    assert found[0]["id"] == pid
+    conflict = client.post(
+        "/api/v1/products",
+        headers=admin,
+        json={"sku": "OTHER", "name": "Другой", "barcode": "ALIAS-001"},
+    )
+    assert conflict.status_code == 409, conflict.text
+    receipt(env, 5)
+    oid = create_order(env, 2)
+    assert reserve(env, oid).status_code == 200
+    task = client.get("/api/v1/orders/" + oid, headers=admin).json()["picks"][0]
+    assert (
+        client.post(
+            "/api/v1/picks/" + task["id"] + "/confirm",
+            headers=users["picker"],
+            json={"barcode": "ALIAS-001", "actualQty": 2},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            base + pid + "/status",
+            headers=admin,
+            json={"active": False, "revision": row["mdm_revision"]},
+        ).status_code
+        == 200
+    )
+    archived = client.get(base + pid, headers=admin).json()
+    assert not archived["active"]
+    assert (
+        client.post(
+            base + pid + "/status",
+            headers=admin,
+            json={"active": True, "revision": archived["mdm_revision"]},
+        ).status_code
+        == 200
+    )
+    assert stock(env)["physical"] == 5
+    assert len(client.get("/api/v1/master/history/" + pid, headers=admin).json()) == 3
+
+
+def test_master_dicts_bulk_and_parties(env):
+    client, users, ids = env
+    admin = users["admin"]
+    root = client.post(
+        "/api/v1/master/entries",
+        headers=admin,
+        json={"kind": "category", "name": "Метизы"},
+    )
+    assert root.status_code == 200, root.text
+    child = client.post(
+        "/api/v1/master/entries",
+        headers=admin,
+        json={"kind": "category", "name": "Болты", "parentId": root.json()["id"]},
+    )
+    assert child.status_code == 200, child.text
+    assert "Метизы / Болты" in [
+        r["path"] for r in client.get("/api/v1/master/entries", headers=admin).json()
+    ]
+    assert (
+        client.post(
+            "/api/v1/master/entries",
+            headers=admin,
+            json={
+                "kind": "category",
+                "name": "Метизы",
+                "id": root.json()["id"],
+                "parentId": child.json()["id"],
+            },
+        ).status_code
+        == 409
+    )
+    product = client.get(
+        "/api/v1/master/products/" + ids["product"], headers=admin
+    ).json()
+    assert (
+        client.post(
+            "/api/v1/master/bulk",
+            headers=admin,
+            json={
+                "products": [[ids["product"], product["mdm_revision"]]],
+                "categoryId": child.json()["id"],
+                "pickPolicy": "FIFO",
+            },
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/v1/master/bulk",
+            headers=admin,
+            json={
+                "products": [[ids["product"], product["mdm_revision"]]],
+                "active": False,
+            },
+        ).status_code
+        == 409
+    )
+    party = client.post(
+        "/api/v1/master/parties/suppliers",
+        headers=admin,
+        json={
+            "name": "Поставщик МДМ",
+            "contact": "Иван",
+            "phone": "+7",
+            "address": "Москва",
+        },
+    )
+    assert party.status_code == 200, party.text
+    assert (
+        client.get("/api/v1/master/parties/suppliers?q=МДМ", headers=admin).json()[0][
+            "address"
+        ]
+        == "Москва"
+    )
+    assert (
+        client.get(
+            "/api/v1/master/parties/suppliers", headers=users["picker"]
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/v1/master/locations/bins/" + ids["bin"],
+            headers=admin,
+            json={"capacity": 100},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            "/api/v1/bins?warehouseId=" + ids["warehouse"], headers=admin
+        ).json()[0]["capacity"]
+        == 100
+    )
+
+
+def test_master_import_mapped_csv_and_safe_xlsx(env):
+    import base64
+    from openpyxl import Workbook, load_workbook
+
+    client, users, ids = env
+    admin = users["admin"]
+    endpoint = "/api/v1/master/files"
+    data = {
+        "format": "csv",
+        "content": "Артикул;Название;Код\nA-NEW;=1+2;000123\n",
+        "mapping": {"sku": "Артикул", "name": "Название", "barcode": "Код"},
+    }
+    assert client.post(endpoint + "/columns", headers=admin, json=data).json()[
+        "columns"
+    ] == ["Артикул", "Название", "Код"]
+    preview = client.post(endpoint + "/preview", headers=admin, json=data)
+    assert preview.status_code == 200 and preview.json()["valid"], preview.text
+    assert (
+        client.post(endpoint + "/commit", headers=admin, json=data).json()["created"]
+        == 1
+    )
+    assert (
+        client.post(endpoint + "/commit", headers=admin, json=data).status_code == 409
+    )
+    bad = {"content": "sku,name\nA-NEW,Повтор\nANOTHER,Новый"}
+    assert client.post(endpoint + "/commit", headers=admin, json=bad).status_code == 409
+    assert not client.get("/api/v1/products?q=ANOTHER", headers=admin).json()["items"]
+    exported = client.get(endpoint + "/export/xlsx", headers=admin)
+    book = load_workbook(io.BytesIO(exported.content), read_only=True)
+    row = next(r for r in book.active.iter_rows() if r[0].value == "A-NEW")
+    assert (
+        row[1].value == "=1+2" and row[1].data_type == "s" and row[3].value == "000123"
+    )
+    book.close()
+    workbook = Workbook()
+    workbook.active.append(["sku", "name", "barcode"])
+    workbook.active.append(["XLSX-NEW", "Товар", "0012345"])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    xlsx = {"format": "xlsx", "content": base64.b64encode(buffer.getvalue()).decode()}
+    assert (
+        client.post(endpoint + "/commit", headers=admin, json=xlsx).json()["created"]
+        == 1
+    )
+    assert (
+        client.get("/api/v1/products?q=0012345", headers=admin).json()["items"][0][
+            "sku"
+        ]
+        == "XLSX-NEW"
+    )
+    workbook.active.append(["XLSX-BAD", "=1+1", ""])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    xlsx["content"] = base64.b64encode(buffer.getvalue()).decode()
+    assert (
+        client.post(endpoint + "/preview", headers=admin, json=xlsx).status_code == 400
+    )

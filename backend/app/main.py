@@ -15,7 +15,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_
 from .db import pool, request_id
 from .config import validate_runtime_config
 from .security import client_key, rate_exceeded
-from . import catalog, operations, inventory, account
+from . import catalog, operations, inventory, account, master_data, master_import
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("stockpilot")
@@ -38,7 +38,7 @@ async def lifespan(app):
 
 
 app = FastAPI(
-    title="StockPilot WMS", version="1.0.0",
+    title="StockPilot WMS", version="1.1.0",
     description="Transactional multi-warehouse inventory API. Errors include requestId.",
     lifespan=lifespan,
 )
@@ -51,6 +51,8 @@ app.add_middleware(
 )
 app.include_router(catalog.router, prefix="/api/v1")
 app.include_router(account.router, prefix="/api/v1")
+app.include_router(master_data.router, prefix="/api/v1")
+app.include_router(master_import.router, prefix="/api/v1")
 app.include_router(operations.router, prefix="/api/v1")
 app.include_router(inventory.router, prefix="/api/v1")
 
