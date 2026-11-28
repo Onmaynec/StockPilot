@@ -1,0 +1,16 @@
+:root {
+  font-family:'Segoe UI',system-ui,-apple-system,sans-serif;
+  font-size:14px;font-synthesis:none;-webkit-font-smoothing:antialiased;
+  color-scheme:dark;
+  --tone-0:#000;--tone-1:#0b0b0b;--tone-2:#151515;--tone-3:#252525;--tone-4:#3b3b3b;--tone-5:#777;--tone-6:#aaa;--tone-7:#d4d4d4;--tone-8:#f7f7f7;
+  --bg:var(--tone-0);--surface:var(--tone-1);--surface2:var(--tone-2);
+  --text:var(--tone-8);--muted:var(--tone-6);--line:var(--tone-3);--line-soft:var(--tone-2);
+  --accent:var(--tone-8);--on-accent:var(--tone-0);--accent-soft:var(--tone-2);--danger:#f1a7a7;--danger-bg:#201414;
+  --radius:10px;--border:var(--line);--shadow:0 18px 65px #0008;
+  background:var(--bg);color:var(--text);
+}
+:root[data-theme='light'] {
+  color-scheme:light;
+  --tone-0:#f5f5f5;--tone-1:#fff;--tone-2:#f0f0f0;--tone-3:#dedede;--tone-4:#c1c1c1;--tone-5:#6e6e6e;--tone-6:#505050;--tone-7:#292929;--tone-8:#101010;
+  --accent:#111;--on-accent:#fff;--danger:#a12727;--danger-bg:#fff0f0;--shadow:0 18px 65px #0002;
+}

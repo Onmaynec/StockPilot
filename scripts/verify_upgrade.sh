@@ -2,7 +2,7 @@
 # A disposable CI-only project. Never reuse an existing Compose project or volume.
 set -eu
 test "${STOCKPILOT_UPGRADE_ISOLATED:-}" = 1
-base=83660b0486e5c4dda2df12d082a9abe8d2af00b8
+base=99898c0da918d8da7bc5b927d02ad4d62a6677b6
 root="$(pwd)"
 previous="$(mktemp -d)"
 project="stockpilot_upgrade_$(date +%s)_$$"
@@ -33,14 +33,14 @@ old exec -T api python -m app.seed >&2
 python scripts/upgrade_probe.py create
 old stop api worker web >&2
 fingerprint() {
-  "$1" exec -T db sh -ec 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/upgrade_fingerprint.sql
+  "$1" exec -T db sh -ec 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/recovery_full_fingerprint.sql
 }
 before="$(fingerprint old)"
-# Retain PGDATA; recreate the project's network with v1.0's reserved IP range.
+# Retain PGDATA; recreate the project's network with reserved IP range.
 old down --remove-orphans >&2
 new up -d --build --wait --wait-timeout 180 >&2
 new exec -T api python -m app.security_check >&2
 after="$(fingerprint new)"
 test "$before" = "$after"
 python scripts/upgrade_probe.py verify
-printf '{"status":"passed","from":"1.0.0","to":"1.1.0","volumePreserved":true,"businessFingerprintMatch":true,"oldSessionAccepted":true}\n'
+printf '{"status":"passed","from":"1.1.0","to":"1.2.0","volumePreserved":true,"businessFingerprintMatch":true,"oldSessionAccepted":true,"masterDataPreserved":true}\n'
