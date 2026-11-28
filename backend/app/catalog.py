@@ -229,18 +229,19 @@ def products(q: str = "", active: bool | None = None, page: int = 1,
         # Keep the trigram path below for partial SKU, name and barcode queries.
         if search and page == 1:
             exact = all_rows(c, """
-              SELECT p.id,p.sku,p.name,p.unit,p.barcode,p.category,p.pick_policy,p.active,
+              SELECT p.id,p.sku,p.name,p.unit,p.barcode,coalesce((SELECT name FROM master_entries WHERE id=p.category_id),p.category) AS category,p.pick_policy,p.active,p.mdm_revision,
                      count(*) OVER()::int AS total
               FROM products p
-              WHERE (p.sku=%s OR p.sku=%s OR p.barcode=%s)
+              WHERE (p.sku=%s OR p.sku=%s OR p.barcode=%s OR p.id IN
+                      (SELECT product_id FROM product_aliases WHERE active AND barcode=%s))
                 AND (%s::boolean IS NULL OR p.active=%s::boolean)
               ORDER BY p.sku LIMIT %s
-            """, (search, search.upper(), search, active, active, limit))
+            """, (search, search.upper(), search, search, active, active, limit))
             if exact:
                 return {"items": clean(exact), "total": exact[0]["total"],
                         "page": page, "limit": limit}
         rows = all_rows(c, """
-          SELECT p.id,p.sku,p.name,p.unit,p.barcode,p.category,p.pick_policy,p.active,
+          SELECT p.id,p.sku,p.name,p.unit,p.barcode,coalesce((SELECT name FROM master_entries WHERE id=p.category_id),p.category) AS category,p.pick_policy,p.active,p.mdm_revision,
                  count(*) OVER()::int AS total
           FROM products p
           WHERE (%s='' OR p.sku ILIKE %s OR p.name ILIKE %s OR p.barcode ILIKE %s)
@@ -291,7 +292,7 @@ def zones(warehouseId: str, user=Depends(current_user)):
     warehouse_access(user, warehouseId)
     with pool.connection() as c:
         return clean(all_rows(c, """
-          SELECT id,warehouse_id,code,name,active FROM zones
+          SELECT id,warehouse_id,code,name,active,type_id FROM zones
           WHERE warehouse_id=%s ORDER BY code
         """, (warehouseId,)))
 
@@ -359,7 +360,7 @@ def bins(warehouseId: str, user=Depends(current_user)):
     warehouse_access(user, warehouseId)
     with pool.connection() as c:
         return clean(all_rows(c, """
-          SELECT b.id,b.code,b.zone_id,b.warehouse_id,b.active,z.code AS zone_code
+          SELECT b.id,b.code,b.zone_id,b.warehouse_id,b.active,b.type_id,b.capacity,z.code AS zone_code
           FROM bins b JOIN zones z ON z.id=b.zone_id
           WHERE b.warehouse_id=%s ORDER BY z.code,b.code
         """, (warehouseId,)))
@@ -541,8 +542,8 @@ def parse_csv(c, content):
         barcodes = [item["barcode"] for item in items if item["barcode"]]
         if barcodes:
             existing_codes = {r["barcode"] for r in all_rows(
-                c, "SELECT barcode FROM products WHERE barcode=ANY(%s::text[])",
-                (barcodes,)
+                c, "SELECT barcode FROM products WHERE barcode=ANY(%s::text[]) UNION SELECT barcode FROM product_aliases WHERE barcode=ANY(%s::text[])",
+                (barcodes, barcodes)
             )}
             errors.extend({"row": item["row"], "message": "Штрихкод уже существует"}
                           for item in items if item["barcode"] in existing_codes)
@@ -560,19 +561,22 @@ def preview(data: CsvPayload, user=Depends(require("admin"))):
 
 @router.post("/import/products/commit", tags=["CSV"])
 def import_products(data: CsvPayload, user=Depends(require("admin"))):
-    with pool.connection() as c, c.transaction():
-        result = parse_csv(c, data.content)
-        if not result["valid"]:
-            error("CSV_INVALID", "Исправьте ошибки перед импортом", 409, result["errors"])
-        for item in result["items"]:
-            c.execute("""
-              INSERT INTO products(sku,name,unit,barcode,category,pick_policy)
-              VALUES(%s,%s,%s,%s,%s,%s)
-            """, (item["sku"], item["name"], item["unit"], item["barcode"],
-                  item["category"], item["pick_policy"]))
-        audit(c, user["id"], "products.import", "import", "csv",
-              after={"count": len(result["items"])})
-        return {"created": len(result["items"])}
+    try:
+        with pool.connection() as c, c.transaction():
+            result = parse_csv(c, data.content)
+            if not result["valid"]:
+                error("CSV_INVALID", "Исправьте ошибки перед импортом", 409, result["errors"])
+            for item in result["items"]:
+                c.execute("""
+                  INSERT INTO products(sku,name,unit,barcode,category,pick_policy)
+                  VALUES(%s,%s,%s,%s,%s,%s)
+                """, (item["sku"], item["name"], item["unit"], item["barcode"],
+                      item["category"], item["pick_policy"]))
+            audit(c, user["id"], "products.import", "import", "csv",
+                  after={"count": len(result["items"])})
+            return {"created": len(result["items"])}
+    except UniqueViolation:
+        error("DUPLICATE", "SKU или штрихкод уже существует", 409)
 
 
 @router.get("/movements", tags=["Stocks"])

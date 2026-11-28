@@ -29,13 +29,13 @@ live_fingerprint() {
   docker compose exec -T db sh -ec '
     PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -At \
       -U "$POSTGRES_USER" -d "$POSTGRES_DB"
-  ' < scripts/upgrade_fingerprint.sql
+  ' < scripts/recovery_full_fingerprint.sql
 }
 restore_fingerprint() {
   docker compose -p "$project" -f compose.recovery.yml exec -T db sh -ec '
     PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -At \
       -U "$POSTGRES_USER" -d "$POSTGRES_DB"
-  ' < scripts/upgrade_fingerprint.sql
+  ' < scripts/recovery_full_fingerprint.sql
 }
 
 # On this rehearsal, source is expected to be quiet after snapshot creation.

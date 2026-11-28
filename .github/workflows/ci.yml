@@ -36,6 +36,8 @@ jobs:
       - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/004_rate_limits.sql
       - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/005_catalog_search.sql
       - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/006_live_balances.sql
+      - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/007_master_data.sql
+      - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/007_master_data.sql
       - run: DEMO_PASSWORD=ci_demo_password_123 PYTHONPATH=backend python -m app.seed
       - run: PYTHONPATH=backend pytest -q backend/tests
   frontend:
@@ -125,7 +127,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: stockpilot-10-release-and-recovery-evidence
+          name: stockpilot-11-release-and-recovery-evidence
           path: |
             restore-report.json
             load-report.json
@@ -193,7 +195,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Verify v0.9.0 to v1.0.0 preserving the existing database
+      - name: Verify v1.0.0 to v1.1.0 preserving the existing database
         run: |
           set -o pipefail
           STOCKPILOT_UPGRADE_ISOLATED=1 sh scripts/verify_upgrade.sh | tee upgrade-report.json
@@ -201,7 +203,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: stockpilot-10-upgrade
+          name: stockpilot-11-upgrade
           path: upgrade-report.json
 
   production:
@@ -216,7 +218,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: stockpilot-10-production
+          name: stockpilot-11-production
           path: production-report.json
 
   security:
@@ -256,11 +258,11 @@ jobs:
 
   candidate-images:
     name: GHCR — проверенные образы кандидата
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.0.0'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.1.0'
     needs: [api, frontend, compose, e2e, upgrade, production, security]
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       packages: write
     steps:
       - uses: actions/checkout@v4
@@ -299,5 +301,18 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: stockpilot-10-candidate-image-digests
+          name: stockpilot-11-candidate-image-digests
           path: image-digests.txt
+      - name: Публикация предварительного выпуска 1.1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v1.1.0-rc.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "RC1 already published; do not overwrite it."
+            exit 0
+          fi
+          cp docs/RELEASE_1.1.0.md release-notes.md
+          printf '\n## Автоматические проверки\n\nCI: https://github.com/%s/actions/runs/%s\n\nОбразы по SHA: sha-%s\n\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_SHA" >> release-notes.md
+          cat image-digests.txt >> release-notes.md
+          gh release create v1.1.0-rc.1 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "StockPilot 1.1.0 RC1 — Управление справочниками" --notes-file release-notes.md --prerelease --latest=false image-digests.txt

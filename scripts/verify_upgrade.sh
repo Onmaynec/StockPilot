@@ -2,7 +2,7 @@
 # A disposable CI-only project. Never reuse an existing Compose project or volume.
 set -eu
 test "${STOCKPILOT_UPGRADE_ISOLATED:-}" = 1
-base=655d664671f77fab743abce97edae9d5774b2e5b
+base=83660b0486e5c4dda2df12d082a9abe8d2af00b8
 root="$(pwd)"
 previous="$(mktemp -d)"
 project="stockpilot_upgrade_$(date +%s)_$$"
@@ -43,4 +43,4 @@ new exec -T api python -m app.security_check >&2
 after="$(fingerprint new)"
 test "$before" = "$after"
 python scripts/upgrade_probe.py verify
-printf '{"status":"passed","from":"0.9.0","to":"1.0.0","volumePreserved":true,"businessFingerprintMatch":true,"oldSessionAccepted":true}\n'
+printf '{"status":"passed","from":"1.0.0","to":"1.1.0","volumePreserved":true,"businessFingerprintMatch":true,"oldSessionAccepted":true}\n'

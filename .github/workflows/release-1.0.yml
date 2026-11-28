@@ -24,6 +24,9 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: Проверка версии исходников
+        run: grep -Fq 'version="1.0.0"' backend/app/main.py
       - name: Проверка принятой версии и CI
         env:
           GH_TOKEN: ${{ github.token }}

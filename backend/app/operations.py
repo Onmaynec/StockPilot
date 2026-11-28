@@ -521,7 +521,7 @@ def confirm_pick(task_id: str, data: PickInput,
             error("ORDER_STATE", "Заказ не находится в сборке", 409)
         task = one(c, """
           SELECT t.*,r.expires_at,r.status AS reservation_status,
-                 p.sku,p.barcode,p.pick_policy,l.expires_at AS lot_expiry
+                 p.id AS product_id,p.sku,p.barcode,p.pick_policy,l.expires_at AS lot_expiry
           FROM pick_tasks t JOIN reservations r ON r.id=t.reservation_id
           JOIN products p ON p.id=r.product_id
           JOIN lots l ON l.id=r.lot_id
@@ -539,7 +539,9 @@ def confirm_pick(task_id: str, data: PickInput,
         if (task["pick_policy"] == "FEFO" and task["lot_expiry"] is not None
                 and task["lot_expiry"] < datetime.now(timezone.utc).date()):
             error("EXPIRED_LOT", "Партия просрочена; отбор запрещён", 409)
-        if data.barcode not in (task["sku"], task["barcode"]):
+        if data.barcode not in (task["sku"], task["barcode"]) and not one(c,
+                "SELECT 1 FROM product_aliases WHERE active AND barcode=%s AND product_id=%s",
+                (data.barcode, task["product_id"])):
             error("BARCODE_MISMATCH", "Отсканирован другой товар", 409)
         if data.actualQty > task["expected_qty"]:
             error("OVERPICK", "Факт превышает резерв", 409)
