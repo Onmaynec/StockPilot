@@ -1,0 +1,7 @@
+services:
+  api:
+    image: ghcr.io/onmaynec/stockpilot-api:${STOCKPILOT_IMAGE_TAG:-1.0.0}
+  worker:
+    image: ghcr.io/onmaynec/stockpilot-api:${STOCKPILOT_IMAGE_TAG:-1.0.0}
+  web:
+    image: ghcr.io/onmaynec/stockpilot-web:${STOCKPILOT_IMAGE_TAG:-1.0.0}

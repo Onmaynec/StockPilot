@@ -615,7 +615,7 @@ def csv_response(rows, fields, filename):
         values = []
         for key in fields:
             value = row.get(key, "")
-            if isinstance(value, str) and value.lstrip(" \t\r\n")[:1] in {"=", "+", "-", "@"}:
+            if isinstance(value, str) and (value[:1] in {"\t", "\r", "\n"} or value.lstrip()[:1] in {"=", "+", "-", "@", "＝", "＋", "－", "＠"}):
                 value = "'" + value
             values.append(value)
         writer.writerow(values)

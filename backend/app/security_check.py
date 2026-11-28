@@ -10,6 +10,15 @@ def inspect_runtime_role(c):
       SELECT current_user AS role_name, rol.rolsuper, rol.rolcreaterole,
              rol.rolcreatedb, rol.rolreplication, rol.rolbypassrls, rol.rolinherit,
              has_schema_privilege(current_user,'public','CREATE') AS can_create_schema,
+             has_database_privilege(current_user,current_database(),'CREATE') AS can_create_database_schema,
+             EXISTS (SELECT 1 FROM pg_auth_members WHERE member=rol.oid) AS has_role_membership,
+             EXISTS (
+               SELECT 1 FROM pg_class obj JOIN pg_namespace ns ON ns.oid=obj.relnamespace
+               WHERE ns.nspname='public' AND obj.relkind IN ('r','p')
+                 AND (has_table_privilege(current_user,obj.oid,'TRUNCATE,TRIGGER')
+                   OR (obj.relname NOT IN ('user_warehouses','rate_limit_counters')
+                       AND has_table_privilege(current_user,obj.oid,'DELETE')))
+             ) AS dangerous_table_grants,
              EXISTS (
                SELECT 1 FROM pg_class obj
                JOIN pg_namespace ns ON ns.oid=obj.relnamespace
@@ -33,6 +42,7 @@ def inspect_runtime_role(c):
     denied = (
         "rolsuper", "rolcreaterole", "rolcreatedb", "rolreplication",
         "rolbypassrls", "rolinherit", "can_create_schema", "owns_public_objects",
+        "can_create_database_schema", "has_role_membership", "dangerous_table_grants",
         "ledger_update", "ledger_delete", "audit_update", "audit_delete",
         "can_delete_users", "can_delete_products", "can_delete_orders",
     )

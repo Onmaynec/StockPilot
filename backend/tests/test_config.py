@@ -14,7 +14,7 @@ def production_env(monkeypatch):
         "TRUSTED_PROXY_CIDRS": "172.29.250.2/32",
         "APP_DB_USER": "stockpilot_app",
         "POSTGRES_USER": "stockpilot",
-        "DATABASE_URL": "postgresql://stockpilot_app:db-secret@db:5432/stockpilot",
+        "DATABASE_URL": "postgresql://stockpilot_app:" + secrets.token_hex(24) + "@db:5432/stockpilot",
     }
     for key, value in values.items():
         monkeypatch.setenv(key, value)
@@ -34,6 +34,9 @@ def test_production_configuration_accepts_separate_runtime_role(monkeypatch):
     ("DEMO_PASSWORD", "DemoStock2026!"),
     ("TRUSTED_PROXY_CIDRS", "172.30.0.0/24"),
     ("DATABASE_URL", "postgresql://stockpilot:owner-secret@db:5432/stockpilot"),
+    ("DATABASE_URL", "postgresql://stockpilot_app:local_app_password_change_me@db:5432/stockpilot"),
+    ("CORS_ORIGINS", "https://*"),
+    ("STOCKPILOT_TLS_HOST", "wms.example.com; invalid"),
 ])
 def test_production_configuration_rejects_unsafe_defaults(monkeypatch, field, value):
     production_env(monkeypatch)

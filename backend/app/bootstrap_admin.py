@@ -1,5 +1,8 @@
 """One-time first administrator bootstrap for a production deployment."""
+import argparse
+import getpass
 import os
+import sys
 
 from .auth import hash_password
 from .catalog import normalize_email
@@ -13,8 +16,21 @@ def main():
     if config["environment"] != "production":
         raise RuntimeError("The bootstrap command is available only in production mode.")
 
+    parser = argparse.ArgumentParser(description="Create the first production administrator once.")
+    parser.add_argument("--password-stdin", action="store_true")
+    args = parser.parse_args()
     email = normalize_email(os.getenv("STOCKPILOT_BOOTSTRAP_ADMIN_EMAIL", ""))
-    password = os.getenv("STOCKPILOT_BOOTSTRAP_ADMIN_PASSWORD", "")
+    if len(email) > 254:
+        raise RuntimeError("Bootstrap email must contain at most 254 characters.")
+    if args.password_stdin:
+        password = sys.stdin.readline(130).rstrip("\r\n")
+    elif sys.stdin.isatty():
+        password = getpass.getpass("Bootstrap password: ")
+        if password != getpass.getpass("Repeat password: "):
+            raise RuntimeError("Passwords differ.")
+    else:
+        raise RuntimeError("Use an interactive terminal or --password-stdin.")
+
     full_name = os.getenv("STOCKPILOT_BOOTSTRAP_ADMIN_NAME", "").strip()
     if len(password) < 16 or len(password) > 128:
         raise RuntimeError("Bootstrap password must contain 16..128 characters.")
@@ -41,7 +57,7 @@ def main():
             audit(c, None, "admin.bootstrap", "user", admin["id"],
                   after={"email": admin["email"], "bootstrap": True})
         print("Initial administrator created: " + admin["email"])
-        print("Remove the bootstrap environment variables from the shell after this command.")
+
     finally:
         pool.close()
 

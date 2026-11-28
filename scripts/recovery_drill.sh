@@ -29,13 +29,13 @@ live_fingerprint() {
   docker compose exec -T db sh -ec '
     PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -At \
       -U "$POSTGRES_USER" -d "$POSTGRES_DB"
-  ' < scripts/recovery_fingerprint.sql
+  ' < scripts/upgrade_fingerprint.sql
 }
 restore_fingerprint() {
   docker compose -p "$project" -f compose.recovery.yml exec -T db sh -ec '
     PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -At \
       -U "$POSTGRES_USER" -d "$POSTGRES_DB"
-  ' < scripts/recovery_fingerprint.sql
+  ' < scripts/upgrade_fingerprint.sql
 }
 
 # On this rehearsal, source is expected to be quiet after snapshot creation.
@@ -70,6 +70,7 @@ if [ "$source_after" != "$restored" ]; then
 fi
 
 elapsed="$(( $(date +%s) - start ))"
+test "$elapsed" -lt "${STOCKPILOT_DRILL_RTO_SECONDS:-1800}"
 printf '{"status":"passed","scope":"isolated-recovery;not-production-RTO","restoreSeconds":%s,"fullStackRecoverySeconds":%s,"apiReady":true,"webReady":true,"workerStarted":true,"fingerprintsMatch":true,"archiveSha256":"%s","fingerprintSha256":"%s"}\n' \
   "$restore_seconds" "$elapsed" \
   "$(sha256sum "$archive" | cut -d ' ' -f1)" \

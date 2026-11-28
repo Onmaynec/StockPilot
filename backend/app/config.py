@@ -1,6 +1,7 @@
 """Fail-fast validation for production runtime configuration."""
 import ipaddress
 import os
+import re
 from urllib.parse import unquote, urlsplit
 
 
@@ -29,7 +30,7 @@ def validate_runtime_config():
     for origin in origins:
         parsed = urlsplit(origin)
         if (parsed.scheme != "https" or not parsed.netloc or parsed.username
-                or parsed.password or parsed.path not in ("", "/")
+                or parsed.password or not parsed.hostname or "*" in parsed.netloc or parsed.path not in ("", "/")
                 or parsed.query or parsed.fragment):
             raise RuntimeError("Every production CORS_ORIGINS entry must be an HTTPS origin")
 
@@ -58,6 +59,18 @@ def validate_runtime_config():
         raise RuntimeError(
             "Production DATABASE_URL must use APP_DB_USER, separate from POSTGRES_USER"
         )
+
+    password = unquote(database.password or "")
+    if database.scheme not in {"postgresql", "postgres"} or not database.hostname:
+        raise RuntimeError("Production DATABASE_URL must be a PostgreSQL connection URL")
+    if len(password) < 24 or any(marker in password.lower() for marker in placeholders):
+        raise RuntimeError("Production DATABASE_URL requires a generated database password")
+    tls_host = os.getenv("STOCKPILOT_TLS_HOST", "")
+    if tls_host:
+        if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", tls_host):
+            raise RuntimeError("STOCKPILOT_TLS_HOST must be a DNS name")
+        if not any(urlsplit(origin).hostname == tls_host.lower() for origin in origins):
+            raise RuntimeError("STOCKPILOT_TLS_HOST must match a configured CORS origin")
 
     return {"environment": mode, "trustedProxyCount": len(trusted),
             "corsOriginCount": len(origins), "databaseRole": app_user}

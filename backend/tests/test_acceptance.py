@@ -1043,3 +1043,47 @@ def test_user_email_is_normalized_and_validated(env):
     })
     assert invalid.status_code == 400
     assert invalid.json()["code"] == "INVALID_EMAIL"
+
+
+def test_write_role_matrix_is_fail_closed(env):
+    client, users, ids = env
+    unknown = str(uuid4())
+    p, w, b, lot = (ids[k] for k in ("product", "warehouse", "bin", "lot"))
+    routes = [
+        ("/products", {"sku": "X", "name": "X"}, {"admin"}),
+        ("/warehouses", {"code": "X", "name": "X"}, {"admin"}),
+        ("/users/" + unknown + "/status", {"active": False}, {"admin"}),
+        ("/orders", {"customer": "X", "items": [{"productId": p, "warehouseId": w, "qty": 1}]}, {"admin", "manager"}),
+        ("/orders/" + unknown + "/reserve", {"ttlMinutes": 60}, {"admin", "manager"}),
+        ("/orders/" + unknown + "/cancel", {}, {"admin", "manager"}),
+        ("/receipts", {"items": [{"productId": p, "binId": b, "lotId": lot, "plannedQty": 1}]}, {"admin", "manager", "supervisor"}),
+        ("/receipts/" + unknown + "/confirm", {"items": [{"lineId": unknown, "actualQty": 1}]}, {"admin", "picker", "supervisor"}),
+        ("/transfers/" + unknown + "/confirm", {}, {"admin", "picker", "supervisor"}),
+        ("/picks/" + unknown + "/assign", {"userId": unknown}, {"admin", "supervisor"}),
+        ("/picks/" + unknown + "/confirm", {"barcode": "TEST-BARCODE", "actualQty": 1}, {"admin", "picker", "supervisor"}),
+        ("/picks/" + unknown + "/approve-shortage", {}, {"admin", "supervisor"}),
+        ("/shipments/" + unknown + "/confirm", {}, {"admin", "picker", "supervisor"}),
+        ("/shipments/" + unknown + "/returns", {"reservationId": unknown, "binId": b, "qty": 1}, {"admin", "picker", "supervisor"}),
+        ("/inventory", {"zoneId": ids["zone"]}, {"admin", "supervisor"}),
+        ("/inventory/" + unknown + "/approve", {}, {"admin", "supervisor"}),
+        ("/blocks", {"productId": p, "binId": b, "lotId": lot, "qty": 1, "reason": "test"}, {"admin", "supervisor"}),
+    ]
+    for route, body, allowed in routes:
+        headers = {"Idempotency-Key": str(uuid4())}
+        response = client.post("/api/v1" + route, json=body, headers=headers)
+        assert response.status_code == 401, (route, response.text)
+        for role in set(users) - allowed:
+            response = client.post("/api/v1" + route, json=body, headers={**headers, **users[role]})
+            assert response.status_code == 403, (role, route, response.status_code, response.text)
+    with pool.connection() as c:
+        for table in ("orders", "receipts", "transfers", "stock_movements", "inventory_counts", "stock_blocks"):
+            assert one(c, f"SELECT count(*) AS n FROM {table}")["n"] == 0
+
+
+def test_csv_formula_neutralization_for_whitespace_and_fullwidth_prefixes():
+    from app.catalog import csv_response
+
+    values = ["=1+1", "  +7", "\ttext", "\rtext", "\ntext", "＠SUM(1,1)", "normal", -3]
+    response = csv_response([{"name": v} for v in values], ["name"], "test.csv")
+    rows = list(csv.reader(io.StringIO(response.body.decode("utf-8-sig"))))
+    assert [r[0] for r in rows[1:]] == ["'" + v for v in values[:6]] + ["normal", "-3"]

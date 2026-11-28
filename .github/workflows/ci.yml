@@ -43,7 +43,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: cd frontend && npm install --no-audit --no-fund
+      - run: cd frontend && npm ci --no-audit --no-fund
       - run: cd frontend && npm run build
   compose:
     runs-on: ubuntu-latest
@@ -93,7 +93,12 @@ jobs:
             echo "Tampered dump was incorrectly accepted" >&2
             exit 1
           fi
+          if STOCKPILOT_RECOVERY_DRILL=1 STOCKPILOT_RECOVERY_ISOLATED=1 sh scripts/recovery_drill.sh backups/tampered.dump; then
+            echo "Recovery accepted a tampered archive" >&2
+            exit 1
+          fi
           rm -f backups/tampered.dump backups/tampered.dump.sha256
+          docker compose run --rm backup /bin/sh /scripts/backup_health.sh
       - name: Boot an isolated full stack from the archived PostgreSQL data
         run: |
           set -o pipefail
@@ -134,31 +139,101 @@ jobs:
 
   e2e:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: chromium-mobile-375
+            browser: chromium
+          - project: chrome-desktop
+            browser: chrome
+          - project: edge-desktop
+            browser: msedge
+          - project: firefox-desktop
+            browser: firefox
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Install web dependencies
-        run: cd frontend && npm install --no-audit --no-fund
+        run: cd frontend && npm ci --no-audit --no-fund
       - name: Install Playwright browsers
         run: |
           cd frontend
-          npx playwright install --with-deps chromium firefox
-          npx playwright install chrome msedge
+          npx playwright install --with-deps "${{ matrix.browser }}"
       - name: Start isolated demo environment
         run: |
           cp .env.example .env
           docker compose up -d --build --wait --wait-timeout 180
           docker compose exec -T api python -m app.seed
       - name: Browser E2E - 375px mobile Chromium, desktop Chrome, Edge and Firefox
-        run: cd frontend && npm run test:e2e
+        run: cd frontend && npm run test:e2e -- --project="${{ matrix.project }}"
         env:
           CI: '1'
           DEMO_PASSWORD: DemoStock2026!
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-${{ matrix.project }}
+          path: frontend/test-results/
+          if-no-files-found: ignore
       - name: Show container logs on failure
         if: failure()
         run: docker compose logs --tail=150 api db migrate worker web
       - name: Clean up test environment
         if: always()
         run: docker compose down -v
+
+  upgrade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify v0.9.0 to v1.0.0 preserving the existing database
+        run: STOCKPILOT_UPGRADE_ISOLATED=1 sh scripts/verify_upgrade.sh | tee upgrade-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stockpilot-10-upgrade
+          path: upgrade-report.json
+
+  production:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify production configuration, TLS and one-time bootstrap
+        run: STOCKPILOT_PRODUCTION_TEST_ISOLATED=1 sh scripts/verify_production.sh | tee production-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stockpilot-10-production
+          path: production-report.json
+
+  security:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Scan Python runtime dependencies
+        run: |
+          pip install pip-audit
+          pip-audit -r backend/requirements.txt
+      - name: Scan JavaScript dependencies
+        if: always()
+        run: cd frontend && npm audit --audit-level=high
+      - name: Scan tracked source and Git history for secrets
+        if: always()
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git /repo --redact --no-banner
+          docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 dir /repo --redact --no-banner
