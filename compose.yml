@@ -95,9 +95,10 @@ services:
       - ${BACKUP_HOST_DIR:-./backups}:/backups
       - ./scripts/backup_rotate.sh:/scripts/backup_rotate.sh:ro
       - ./scripts/schedule_backups.sh:/scripts/schedule_backups.sh:ro
+      - ./scripts/backup_health.sh:/scripts/backup_health.sh:ro
     command: ["/bin/sh", "/scripts/schedule_backups.sh"]
     healthcheck:
-      test: ["CMD-SHELL", "test -s /backups/.stockpilot-backup-status && grep -qx 'status=created' /backups/.stockpilot-backup-status && timestamp=$(sed -n 's/^timestamp=//p' /backups/.stockpilot-backup-status) && test -n \"$timestamp\" && test $(( $(date +%s) - timestamp )) -lt 93600"]
+      test: ["CMD", "/bin/sh", "/scripts/backup_health.sh"]
       interval: 5m
       timeout: 5s
       retries: 3
@@ -106,17 +107,18 @@ services:
   web:
     build: ./frontend
     restart: unless-stopped
-    ports: ["8080:80"]
+    ports: ["${STOCKPILOT_BIND:-127.0.0.1}:${STOCKPILOT_PORT:-8080}:80"]
     depends_on:
       api:
         condition: service_healthy
     networks:
       private:
-        ipv4_address: 172.29.250.2
+        ipv4_address: ${STOCKPILOT_PROXY_IP:-172.29.250.2}
 volumes:
   pgdata:
 networks:
   private:
     ipam:
       config:
-        - subnet: 172.29.250.0/24
+        - subnet: ${STOCKPILOT_SUBNET:-172.29.250.0/24}
+          ip_range: ${STOCKPILOT_DYNAMIC_RANGE:-172.29.250.128/25}

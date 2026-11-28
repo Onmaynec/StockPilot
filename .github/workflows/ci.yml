@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cp .env.example .env
       - name: Trust loopback only for isolated write-profile source identities
-        run: sed -i 's|^TRUSTED_PROXY_CIDRS=.*|TRUSTED_PROXY_CIDRS=127.0.0.1/32|' .env
+        run: sed -i 's|^TRUSTED_PROXY_CIDRS=.*|TRUSTED_PROXY_CIDRS=127.0.0.1/32,172.29.250.2/32|' .env
       - name: Give the backup container the CI runner's unprivileged UID/GID
         run: |
           sed -i "/^BACKUP_UID=/d; /^BACKUP_GID=/d" .env
@@ -59,7 +59,7 @@ jobs:
       - run: docker compose config -q
       - run: docker compose --profile backup config -q
       - run: docker compose -f compose.recovery.yml config -q
-      - run: sh -n scripts/backup_rotate.sh scripts/schedule_backups.sh scripts/recovery_drill.sh
+      - run: sh -n scripts/backup_rotate.sh scripts/schedule_backups.sh scripts/recovery_drill.sh scripts/backup_health.sh
       - run: docker compose build
       - run: docker compose up -d --wait --wait-timeout 120
       - run: docker compose exec -T api python -m app.security_check
